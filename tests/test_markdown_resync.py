@@ -24,6 +24,7 @@ def test_resync_refreshes_sources_but_preserves_manual_sections_once(mock_config
         "## Candidate clients / orgs\r\n- Example\r\n"
         "## Candidate timesheet blocks\r\n- 09:30\r\n"
         "## Notes for daily note\r\n- [[Follow up]]\r\n\r\n"
+        "```md\r\n### Open / in focus\r\n```\r\n"
         "## Custom section\r\n- No trailing newline"
     ).encode()
     # Legacy pages can have unindented heading-like text in source fields.
@@ -96,7 +97,23 @@ def test_failed_replacement_is_safe_to_retry(mock_config, monkeypatch):
     assert page.read_bytes().count(b"Handwritten note") == 1
 
 
-@pytest.mark.parametrize("damage", ["unrelated", "missing", "ambiguous"])
+@pytest.mark.parametrize("heading", [" ## Tickets / PSA", "##\tTickets / PSA", "- ## Tickets / PSA"])
+@pytest.mark.parametrize("missing_separator", [False, True])
+def test_quoted_heading_cannot_replace_the_notes_boundary(mock_config, heading, missing_separator):
+    page = mock_config.vault_path / "pages/work-context___2026-10-29.md"
+    write_markdown_output(mock_config, DAY, {})
+    prefix = page.read_bytes().partition(b"## Tickets / PSA")[0]
+    if missing_separator:
+        prefix = prefix.rstrip(b"\r\n") + b"\n"
+    previous = prefix + f"{heading}\n- Keep this ticket\n```md\n\n## Tickets / PSA\n```\n".encode()
+    page.write_bytes(previous)
+
+    with pytest.raises(ValueError, match="Refusing to overwrite"):
+        write_markdown_output(mock_config, DAY, {})
+    assert page.read_bytes() == previous
+
+
+@pytest.mark.parametrize("damage", ["unrelated", "missing", "ambiguous", "no-todo"])
 def test_unrecognized_page_is_not_overwritten(mock_config, damage):
     page = mock_config.vault_path / "pages/work-context___2026-10-29.md"
     write_markdown_output(mock_config, DAY, {})
@@ -104,6 +121,8 @@ def test_unrecognized_page_is_not_overwritten(mock_config, damage):
         previous = b"# Personal notes\n\n## Tickets / PSA\n- Keep me\n"
     elif damage == "missing":
         previous = page.read_bytes().replace(b"## Tickets / PSA", b"## Renamed\n- Keep me")
+    elif damage == "no-todo":
+        previous = page.read_bytes().replace(b"## To Do", b"## My own notes\n- Keep me")
     else:
         previous = page.read_bytes().replace(
             b"## Tickets / PSA", b"## Tickets / PSA\n- Keep me\n\n## Tickets / PSA"

@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
+_TODO_HEADER = ["## To Do", "", "### Completed today"]
 _FOCUS_HEADING = "### Open / in focus"
 _NOTES_HEADING = "## Tickets / PSA"
 _NOTES_TEMPLATE = [
@@ -33,25 +34,40 @@ def _existing_notes(path: Path, previous: str, header: list[str]) -> str:
     lines = previous.splitlines(keepends=True)
     text = [line.rstrip("\r\n") for line in lines]
     error = f"Refusing to overwrite an unrecognized work context page: {path.name}"
-    if text[: len(header)] != header or text.count(_FOCUS_HEADING) != 1:
-        raise ValueError(error)
-
-    # Earlier source fields can contain heading-like text. The notes must be
-    # the first level-two section after the final generated To Do list.
-    focus = text.index(_FOCUS_HEADING)
-    if text[focus:].count(_NOTES_HEADING) != 1:
-        raise ValueError(error)
-    start = text.index(_NOTES_HEADING, focus)
-    if any(line.startswith("## ") for line in text[focus:start]):
+    # Only the line immediately after the generated list's blank separator
+    # can start the notes. Searching further could match a quoted heading.
+    try:
+        todo = text.index(_TODO_HEADER[0])
+        focus = text.index(_FOCUS_HEADING, todo + len(_TODO_HEADER))
+        start = text.index("", focus + 1) + 1
+    except ValueError:
+        raise ValueError(error) from None
+    tasks = text[focus + 1 : start - 1]
+    empty_list = tasks == ["- "] or tasks == ["-"]
+    task_list = (
+        bool(tasks)
+        and tasks[0].startswith("- [")
+        and all(row.startswith(("- [", "  ")) for row in tasks)
+    )
+    if (
+        text[: len(header)] != header
+        or text[todo : todo + len(_TODO_HEADER)] != _TODO_HEADER
+        or not (empty_list or task_list)
+        or start >= len(text)
+        or text[start] != _NOTES_HEADING
+        or text[focus:].count(_NOTES_HEADING) != 1
+    ):
         raise ValueError(error)
     return "".join(lines[start:])
 
 
-def _indent_embedded_headings(line: str) -> str:
+def _render_generated_line(line: str, newline: str) -> str:
     """Keep multiline source values from creating new section boundaries."""
-    return "".join(
+    if line.startswith("- ["):
+        return (newline + "  ").join(line.splitlines())
+    return newline.join(
         "  " + part if index and part.startswith("##") else part
-        for index, part in enumerate(line.splitlines(keepends=True))
+        for index, part in enumerate(line.splitlines())
     )
 
 
@@ -73,9 +89,7 @@ def _write_page(path: Path, generated: list[str]) -> None:
     else:
         notes = newline.join(_NOTES_TEMPLATE) + newline
 
-    prefix = "\n".join(_indent_embedded_headings(line) for line in generated)
-    if newline == "\r\n":
-        prefix = prefix.replace("\r\n", "\n").replace("\n", newline)
+    prefix = newline.join(_render_generated_line(line, newline) for line in generated)
 
     # Stage on the same filesystem so a failed write never truncates the last good page.
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".work-context-") as staging:
@@ -242,7 +256,7 @@ def write_markdown_output(config, target_date: date, result: dict) -> None:
     else:
         lines.append("- ")
 
-    lines.extend(["", "## To Do", "", "### Completed today"])
+    lines.extend(["", *_TODO_HEADER])
     if completed_today:
         for item in completed_today:
             lines.append(f"- [{item.get('listName', '(list)')}] {item.get('title', '(untitled task)')}")
