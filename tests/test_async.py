@@ -99,13 +99,10 @@ class TestAsyncPipeline:
     @pytest.mark.asyncio
     async def test_run_async_sync_basic(self, mock_config, temp_dir: Path) -> None:
         """Test basic async sync execution."""
-        # Mock the graph client to avoid actual API calls
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"value": []}
-        
-        with patch('work_context_sync.async_graph_client.AsyncGraphClient') as mock_client_class:
+        # Patch the reference already imported by the pipeline.
+        with patch("work_context_sync.async_pipeline.AsyncGraphClient") as mock_client_class:
             mock_client = AsyncMock()
+            mock_client.config = mock_config
             mock_client_class.return_value.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client_class.return_value.__aexit__ = AsyncMock(return_value=False)
             mock_client.get_all.return_value = {"value": []}
@@ -116,6 +113,9 @@ class TestAsyncPipeline:
                     target_date=date(2026, 4, 20),
                     selected_sources=["calendar"]
                 )
+        mock_client.get_all.assert_awaited_once()
+        page = temp_dir / "pages/work-context___2026-04-20.md"
+        assert "## Sync issues" not in page.read_text(encoding="utf-8")
 
     @pytest.mark.asyncio
     async def test_concurrent_source_fetching(self) -> None:

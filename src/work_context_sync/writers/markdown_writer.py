@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -27,6 +28,15 @@ _NOTES_TEMPLATE = [
     "## Notes for daily note",
     "- ",
 ]
+_TEMPLATE_ROWS = frozenset(line.strip() for line in _NOTES_TEMPLATE)
+
+
+def work_page_path(vault: Path, target_date: date) -> Path:
+    return vault / "pages" / f"work-context___{target_date.isoformat()}.md"
+
+
+def _page_header(target_date: date) -> list[str]:
+    return [f"# Workday Context — {target_date.isoformat()}", "", "## Summary"]
 
 
 def _existing_notes(path: Path, previous: str, header: list[str]) -> str:
@@ -59,6 +69,16 @@ def _existing_notes(path: Path, previous: str, header: list[str]) -> str:
     ):
         raise ValueError(error)
     return "".join(lines[start:])
+
+
+def iter_note_lines(path: Path, target_date: date, text: str) -> Iterator[tuple[int, str]]:
+    """Yield one-based file lines in the editable section, excluding template rows."""
+    notes = _existing_notes(path, text, _page_header(target_date))
+    # Count physical lines, even if notes contain Unicode paragraph separators.
+    first = text.count("\n", 0, len(text) - len(notes)) + 1
+    for number, line in enumerate(notes.split("\n"), first):
+        if line.strip() not in _TEMPLATE_ROWS:
+            yield number, line
 
 
 def _render_generated_line(line: str, newline: str) -> str:
@@ -174,8 +194,8 @@ def write_markdown_output(config, target_date: date, result: dict) -> None:
     if not config.output.write_markdown:
         return
 
-    out_dir = Path(config.vault_path) / "pages"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    path = work_page_path(Path(config.vault_path), target_date)
+    path.parent.mkdir(parents=True, exist_ok=True)
 
     calendar_payload = result.get("calendar") or {}
     mail_payload = result.get("mail") or {}
@@ -192,9 +212,7 @@ def write_markdown_output(config, target_date: date, result: dict) -> None:
     teams_chats = teams_chats_payload.get("value", [])
 
     lines = [
-        f"# Workday Context — {target_date.isoformat()}",
-        "",
-        "## Summary",
+        *_page_header(target_date),
         f"- Calendar items: {len(calendar_items)}",
         f"- Sent email items: {len(mail_items)}",
         f"- To Do lists synced: {len(todo_lists)}",
@@ -270,5 +288,4 @@ def write_markdown_output(config, target_date: date, result: dict) -> None:
     else:
         lines.append("- ")
 
-    path = out_dir / f"work-context___{target_date.isoformat()}.md"
     _write_page(path, lines)
