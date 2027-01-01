@@ -1,8 +1,86 @@
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+
+_FOCUS_HEADING = "### Open / in focus"
+_NOTES_HEADING = "## Tickets / PSA"
+_NOTES_TEMPLATE = [
+    _NOTES_HEADING,
+    "- ",
+    "",
+    "## Candidate work themes",
+    "- ",
+    "",
+    "## Candidate clients / orgs",
+    "- ",
+    "",
+    "## Candidate timesheet blocks",
+    "- ",
+    "",
+    "## Notes for daily note",
+    "- ",
+]
+
+
+def _existing_notes(path: Path, previous: str, header: list[str]) -> str:
+    """Locate the editable section on pages written by this or earlier versions."""
+    lines = previous.splitlines(keepends=True)
+    text = [line.rstrip("\r\n") for line in lines]
+    error = f"Refusing to overwrite an unrecognized work context page: {path.name}"
+    if text[: len(header)] != header or text.count(_FOCUS_HEADING) != 1:
+        raise ValueError(error)
+
+    # Earlier source fields can contain heading-like text. The notes must be
+    # the first level-two section after the final generated To Do list.
+    focus = text.index(_FOCUS_HEADING)
+    if text[focus:].count(_NOTES_HEADING) != 1:
+        raise ValueError(error)
+    start = text.index(_NOTES_HEADING, focus)
+    if any(line.startswith("## ") for line in text[focus:start]):
+        raise ValueError(error)
+    return "".join(lines[start:])
+
+
+def _indent_embedded_headings(line: str) -> str:
+    """Keep multiline source values from creating new section boundaries."""
+    return "".join(
+        "  " + part if index and part.startswith("##") else part
+        for index, part in enumerate(line.splitlines(keepends=True))
+    )
+
+
+def _write_page(path: Path, generated: list[str]) -> None:
+    """Refresh the generated prefix, keeping the editable part of an existing page verbatim."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to overwrite a linked page: {path.name}")
+    try:
+        # Require the same write access as an in-place update, without truncating the page.
+        with path.open("r+", encoding="utf-8", newline="") as page:
+            previous = page.read()
+    except FileNotFoundError:
+        previous = None
+
+    newline = os.linesep
+    if previous:
+        newline = "\r\n" if previous.partition("\n")[0].endswith("\r") else "\n"
+        notes = _existing_notes(path, previous, generated[:3])
+    else:
+        notes = newline.join(_NOTES_TEMPLATE) + newline
+
+    prefix = newline.join(_indent_embedded_headings(line) for line in generated)
+    # Stage on the same filesystem so a failed write never truncates the last good page.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".work-context-") as staging:
+        candidate = Path(staging) / "page.tmp"
+        candidate.write_text(prefix + newline * 2 + notes, encoding="utf-8", newline="")
+        if previous is not None:
+            shutil.copymode(path, candidate)
+        candidate.replace(path)
 
 
 def _format_person(person: dict | None) -> str:
@@ -168,30 +246,12 @@ def write_markdown_output(config, target_date: date, result: dict) -> None:
     else:
         lines.append("- ")
 
-    lines.extend(["", "### Open / in focus"])
+    lines.extend(["", _FOCUS_HEADING])
     if open_in_focus:
         for item in open_in_focus:
             lines.append(f"- [{item.get('listName', '(list)')}] {item.get('title', '(untitled task)')}")
     else:
         lines.append("- ")
 
-    lines.extend([
-        "",
-        "## Tickets / PSA",
-        "- ",
-        "",
-        "## Candidate work themes",
-        "- ",
-        "",
-        "## Candidate clients / orgs",
-        "- ",
-        "",
-        "## Candidate timesheet blocks",
-        "- ",
-        "",
-        "## Notes for daily note",
-        "- ",
-    ])
-
     path = out_dir / f"work-context___{target_date.isoformat()}.md"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_page(path, lines)
