@@ -74,6 +74,43 @@ async def test_async_todo_preserves_lists_like_sync(mock_config, task_groups):
 
 
 @pytest.mark.asyncio
+async def test_todo_journal_uses_target_date_and_preserves_list_metadata(mock_config):
+    target = date(2001, 2, 3)
+    on_target = {"dateTime": "2001-02-03T00:15:00+14:00", "timeZone": "Pacific/Kiritimati"}
+    before = {"dateTime": "2001-02-02T23:00:00Z", "timeZone": "UTC"}
+    todo_list = {"id": "list-1", "isOwner": True}
+    tasks = [
+        {"id": "overdue", "dueDateTime": before},
+        {"id": "flagged", "isImportant": True},
+        {"id": "due", "dueDateTime": on_target},
+        {"id": "priority", "importance": "high"},
+        {"id": "done", "importance": "high", "completedDateTime": on_target},
+        {"id": "earlier", "dueDateTime": on_target, "completedDateTime": before},
+        {"id": "no-date", "status": "completed", "importance": "high"},
+        {"title": "Missing an ID"},
+    ]
+
+    def get_all(path, params=None):
+        if path == "/me/todo/lists":
+            return {"value": [todo_list]}
+        assert path == "/me/todo/lists/list-1/tasks"
+        assert params == {"$top": mock_config.graph.max_page_size}
+        return {"value": tasks}
+
+    sync_client = SimpleNamespace(config=mock_config, get_all=get_all)
+    async_client = SimpleNamespace(config=mock_config, get_all=AsyncMock(side_effect=get_all))
+    sync = fetch_todo_items(sync_client, target)
+    assert await fetch_todo_items_async(async_client, target) == sync
+    assert [task["id"] for task in sync["completedToday"]] == ["done"]
+    assert [task["id"] for task in sync["openInFocus"]] == ["due", "priority"]
+    (group,) = sync["value"]
+    assert group["list"] == todo_list
+    assert [task["id"] for task in group["tasks"]] == [task["id"] for task in tasks[:-1]]
+    assert group["tasks"][0]["list_name"] == "(unnamed list)"
+    assert sync["openInFocus"][0] is not group["tasks"][2]
+
+
+@pytest.mark.asyncio
 async def test_async_sync_writes_successful_source_outputs(mock_config):
     responses = {
         "/me/calendarView": {"value": [{"id": "event-1", "subject": "Planning"}]},
