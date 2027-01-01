@@ -73,7 +73,10 @@ def _write_page(path: Path, generated: list[str]) -> None:
     else:
         notes = newline.join(_NOTES_TEMPLATE) + newline
 
-    prefix = newline.join(_indent_embedded_headings(line) for line in generated)
+    prefix = "\n".join(_indent_embedded_headings(line) for line in generated)
+    if newline == "\r\n":
+        prefix = prefix.replace("\r\n", "\n").replace("\n", newline)
+
     # Stage on the same filesystem so a failed write never truncates the last good page.
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".work-context-") as staging:
         candidate = Path(staging) / "page.tmp"

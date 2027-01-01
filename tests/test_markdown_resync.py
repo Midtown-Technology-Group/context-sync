@@ -26,14 +26,17 @@ def test_resync_refreshes_sources_but_preserves_manual_sections_once(mock_config
         "## Notes for daily note\r\n- [[Follow up]]\r\n\r\n"
         "## Custom section\r\n- No trailing newline"
     ).encode()
-    page.write_bytes(generated + notes)
+    # Legacy pages can have unindented heading-like text in source fields.
+    generated = generated.replace(b"  ## Tickets / PSA", b"## Tickets / PSA")
+    page.write_bytes(generated.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") + notes)
 
-    updated = {"mail": {"value": [{"subject": "New subject"}]}}
+    updated = {"mail": {"value": [{"subject": "New subject\ncontinued"}]}}
     write_markdown_output(mock_config, DAY, updated)
     refreshed = page.read_bytes()
     assert refreshed.endswith(notes)
     assert refreshed.count(b"## Tickets / PSA") == 1
     assert refreshed.count(b"New subject") == 1
+    assert b"New subject\r\ncontinued" in refreshed
     assert b"Old subject" not in refreshed and b"Old task" not in refreshed
 
     write_markdown_output(mock_config, DAY, updated)
