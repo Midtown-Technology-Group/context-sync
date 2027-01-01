@@ -98,54 +98,19 @@ async def fetch_mail_items_async(client: AsyncGraphClient, target_date: date) ->
 @register_async_fetcher("todo")
 async def fetch_todo_items_async(client: AsyncGraphClient, target_date: date) -> dict:
     """Async fetch todo items for target date."""
-    from .sources.todo import _is_completed_on_target, _is_due_on_target
-    from .models.todo import TodoTask
-    
+    from .sources.todo import build_todo_result
+
     lists = await client.get_all("/me/todo/lists")
-    items = []
-    completed_today = []
-    open_in_focus = []
-    
-    # Fetch tasks from all lists concurrently
-    async def fetch_list_tasks(todo_list: dict) -> tuple:
-        list_id = todo_list["id"]
-        
+
+    async def fetch_list_tasks(todo_list: dict) -> tuple[dict, list[dict]]:
         tasks = await client.get_all(
-            f"/me/todo/lists/{list_id}/tasks",
+            f"/me/todo/lists/{todo_list['id']}/tasks",
             params={"$top": client.config.graph.max_page_size},
         )
         return todo_list, tasks.get("value", [])
-    
-    list_tasks = [fetch_list_tasks(tl) for tl in lists.get("value", [])]
-    list_results = await asyncio.gather(*list_tasks)
-    
-    for todo_list, task_items in list_results:
-        list_name = todo_list.get("displayName", "(unnamed list)")
-        # Validate tasks
-        validated = []
-        for task_data in task_items:
-            try:
-                task = TodoTask.model_validate({**task_data, "list_name": list_name})
-                validated.append(task)
-            except Exception:
-                continue
-        
-        items.append({
-            "list": todo_list,
-            "tasks": [t.model_dump(by_alias=True, mode="json") for t in validated]
-        })
-        
-        for task in validated:
-            if _is_completed_on_target(task, target_date):
-                completed_today.append(task.model_dump(by_alias=True, mode="json"))
-            elif not task.is_completed and (task.importance.value == "high" or _is_due_on_target(task, target_date)):
-                open_in_focus.append(task.model_dump(by_alias=True, mode="json"))
-    
-    return {
-        "value": items,
-        "completedToday": completed_today,
-        "openInFocus": open_in_focus,
-    }
+
+    list_tasks = [fetch_list_tasks(todo_list) for todo_list in lists.get("value", [])]
+    return build_todo_result(await asyncio.gather(*list_tasks), target_date)
 
 
 @register_async_fetcher("teams_meetings")
