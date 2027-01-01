@@ -5,6 +5,7 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta
 
+from .commands.find_notes import register_find_notes_command, run_find_notes_command
 from .config import load_config
 from .pipeline import run_sync
 from .utils.logging_config import setup_logging
@@ -24,6 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-file", help="Write logs to file path")
     
     subparsers = parser.add_subparsers(dest="command", required=True)
+    register_find_notes_command(subparsers)
 
     sync_parser = subparsers.add_parser("sync", help="Sync a single day of work context")
     sync_parser.add_argument("target_date", nargs="?", default="today", help="Date in YYYY-MM-DD format or 'today'")
@@ -60,6 +62,9 @@ def iter_date_range(start: date, end: date):
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == "find-notes":
+        run_find_notes_command(args, parser)
+        return
     
     # Determine log level from flags
     log_level = logging.INFO
